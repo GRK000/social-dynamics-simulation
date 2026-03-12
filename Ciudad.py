@@ -14,21 +14,24 @@ class Barrio:
         self.role_action_modifiers = role_action_modifiers or {}
         self.conflict_bias = conflict_bias
         self.agentes = []
+        self._agentes_set = set()  # búsqueda O(1)
         self.ciudad = None
 
     def contiene(self, x, y):
         return self.x1 <= x <= self.x2 and self.y1 <= y <= self.y2
 
     def agregar_agente(self, agente):
-        if agente not in self.agentes:
+        if agente.id not in self._agentes_set:
             self.agentes.append(agente)
+            self._agentes_set.add(agente.id)
         agente.barrio = self
         if self.ciudad:
             agente.ciudad = self.ciudad
 
     def remover_agente(self, agente):
-        if agente in self.agentes:
+        if agente.id in self._agentes_set:
             self.agentes.remove(agente)
+            self._agentes_set.discard(agente.id)
         if agente.barrio is self:
             agente.barrio = None
 

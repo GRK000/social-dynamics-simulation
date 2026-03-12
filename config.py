@@ -4,7 +4,7 @@
 NUM_AGENTS = 1000
 NUM_ROUNDS = 100
 INTERACTION_RADIUS = 10
-REPRODUCTION_THRESHOLD = 20
+REPRODUCTION_THRESHOLD = 15
 MAX_AGE = 80
 
 # World dimensions
@@ -64,5 +64,5 @@ MUTATION_RATE = 0.1
 REPRODUCTION_COST = 10
 MIN_REPRODUCE_AGE = 16
 
-# Random seed (optional for reproducibility)
+# Random seed
 SEED = 42

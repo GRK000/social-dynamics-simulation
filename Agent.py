@@ -19,9 +19,20 @@ class Agent:
         self.barrio = None
         self.ciudad = None
 
-    def actualizar_por_ronda(self, agents, interaction_radius, ronda):
+    def mover(self):
+        """Aplica un pequeño movimiento aleatorio al agente, limitado al mundo."""
+        dx = random.uniform(-1, 1)
+        dy = random.uniform(-1, 1)
+        self.x = max(0, min(config.WORLD_WIDTH, self.x + dx))
+        self.y = max(0, min(config.WORLD_HEIGHT, self.y + dy))
+
+    def actualizar_por_ronda(self, agents, interaction_radius, ronda,
+                             spatial_grid=None):
         if not self.alive:
             return []
+
+        # movimiento aleatorio
+        self.mover()
 
         # envejecimiento
         self.edad += 1
@@ -36,14 +47,17 @@ class Agent:
             gain += 1  # bonus adicional de trabajador
         self.resources += gain
 
-        # interacción con un vecino cercano
-        nearby = [other for other in agents if other.id != self.id and other.alive and self.distance_to(other) <= interaction_radius]
+        # interacción con un vecino cercano (usa grid espacial si está disponible)
+        if spatial_grid is not None:
+            nearby = spatial_grid.get_nearby(self, interaction_radius)
+        else:
+            nearby = [other for other in agents if other.id != self.id and other.alive and self.distance_to(other) <= interaction_radius]
         if nearby:
             other = random.choice(nearby)
-            self.interact(other, ronda)
+            self.interact(other, ronda, nearby_agents=nearby)
 
-        # reproducción
-        new_agents = self.intentar_reproducirse(agents)
+        # reproducción (usa vecinos ya calculados en vez de recorrer toda la lista para mejorar la optimización)
+        new_agents = self.intentar_reproducirse(agents, nearby=nearby)
         """
         new_agents = []
         if self.resources >= 20:
@@ -65,7 +79,7 @@ class Agent:
     def distance_to(self, other):
         return math.hypot(self.x - other.x, self.y - other.y)
 
-    def decide_action(self, other=None):
+    def decide_action(self, other=None, nearby_agents=None):
         p_help = self.empathy * 0.6 + self.cooperation * 0.3
         p_kill = (1 - self.empathy) * 0.5 * (1 - self.self_control) * (1 - self.reputation)
         p_cooperate = self.cooperation * 0.6 + self.self_control * 0.2
@@ -93,6 +107,19 @@ class Agent:
             p_rob += tension * 0.35
             p_kill += tension * 0.25
 
+        # funcionarios cercanos disuaden el crimen
+        if nearby_agents:
+            funcionarios_cerca = sum(
+                1 for a in nearby_agents
+                if a.alive and a.role == "funcionario" and a.id != self.id
+            )
+            if funcionarios_cerca > 0:
+                disuasion = min(funcionarios_cerca * 0.15, 0.6)
+                p_kill = max(0, p_kill - disuasion * 0.5)
+                p_rob = max(0, p_rob - disuasion * 0.35)
+                p_cooperate += disuasion * 0.15
+                p_help += disuasion * 0.1
+
         total = p_help + p_cooperate + p_rob + p_kill + p_pass
         if total <= 0:
             probs = [0.2, 0.2, 0.2, 0.2, 0.2]
@@ -105,14 +132,14 @@ class Agent:
         bias = config.ROLE_TRAIT_BIASES.get(self.role, {}).get(stat, 0)
         return min(1.0, max(0.0, value + bias))
 
-    def interact(self, other, round):
+    def interact(self, other, round, nearby_agents=None):
         if not self.alive or not other.alive:
             return None
 
         if round < 0:  # primeras 50 rondas
             action = random.choices(["HELP", "COOPERATE", "PASS"], [0.4, 0.4, 0.2])[0]
         else:
-            action = self.decide_action(other)
+            action = self.decide_action(other, nearby_agents=nearby_agents)
 
         if action == "HELP":
             transfer = min(2, self.resources)
@@ -128,15 +155,16 @@ class Agent:
         elif action == "COOPERATE":
             other_action = other.decide_action(self)
             if other_action == "COOPERATE":
-                self.resources += 3
-                other.resources += 3
-                self.resources += 1  # bonus extra por cooperar (empresario y demás)
+                self.resources += 5
+                other.resources += 5
                 self.reputation = min(1, self.reputation + 0.1)
                 other.reputation = min(1, other.reputation + 0.1)
                 self.cooperation = min(1, self.cooperation + 0.05)
                 other.cooperation = min(1, other.cooperation + 0.05)
-                self.update_relation(other, +0.03)
-                other.update_relation(self, +0.03)
+                self.empathy = min(1, self.empathy + 0.02)
+                other.empathy = min(1, other.empathy + 0.02)
+                self.update_relation(other, +0.05)
+                other.update_relation(self, +0.05)
             else:
                 self.resources -= 1
                 self.cooperation = max(0, self.cooperation - 0.02)
@@ -157,16 +185,18 @@ class Agent:
             self.reputation = max(0, self.reputation - 0.15)
 
         elif action == "KILL":
-            if random.random() < 0.5:
+            if random.random() < 0.2:
                 self.resources += other.resources * 0.5
                 other.alive = False
                 other.resources = 0
             else:
-                if random.random() < 0.5:
+                self.resources -= 3  # coste por intento fallido
+                if random.random() < 0.3:
                     self.alive = False
-            self.empathy = max(0, self.empathy - 0.2)
-            self.self_control = max(0, self.self_control - 0.2)
-            self.reputation = max(0, self.reputation - 0.5)
+            self.empathy = max(0, self.empathy - 0.25)
+            self.self_control = max(0, self.self_control - 0.25)
+            self.reputation = max(0, self.reputation - 0.7)  # penalización
+            self.cooperation = max(0, self.cooperation - 0.1)
 
         elif action == "PASS":
             self.reputation = min(1, self.reputation + 0.01 * self.self_control)
@@ -178,7 +208,7 @@ class Agent:
         return action
     
     def chequear_muerte_por_edad(self):
-        # Ejemplo de probabilidad: 0 hasta 50 años muy baja, 50-80 aumenta linealmente, >80 muy alta
+        # 0 hasta 50 años muy baja, 50-80 aumenta linealmente, >80 muy alta
         if self.edad < config.MAX_AGE-30:
             prob = 0.0001
         elif self.edad < config.MAX_AGE:
@@ -193,15 +223,16 @@ class Agent:
             self.relations[other.id] = 0.5  # valor neutro inicial
         self.relations[other.id] = min(1, max(0, self.relations[other.id] + delta))
 
-    def intentar_reproducirse(self, agents):
+    def intentar_reproducirse(self, agents, nearby=None):
         new_agents = []
         if self.resources < config.REPRODUCTION_THRESHOLD:
             return new_agents
 
-        # buscar posibles parejas
-        candidates = [a for a in agents if a.alive and a.id != self.id 
-                    and self.relations.get(a.id, 0) > 0.6 
-                    and a.resources >= 20]
+        # buscar posibles parejas entre vecinos cercanos O(k)
+        pool = nearby if nearby is not None else agents
+        candidates = [a for a in pool if a.alive and a.id != self.id
+                    and self.relations.get(a.id, 0) > 0.5
+                    and a.resources >= 10]
 
         if candidates:
             partner = random.choice(candidates)
